@@ -5,6 +5,7 @@
 #include <CloverNT/API/Plugin/Plugin.hpp>
 #include <CloverNT/API/Plugin/PluginLoader.hpp>
 #include <CloverNT/API/Plugin/PluginManager.hpp>
+#include <CloverNT/API/Utils/DynamicLibrary.hpp>
 #include <CloverNT/API/Utils/System.hpp>
 #include <CloverNT/Core/Modules/PluginRuntime/PluginResolver.hpp>
 #include <CloverNT/Core/PluginOwner.hpp>
@@ -23,6 +24,10 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#if defined(CloverNT_SYSTEM_MACOS)
+#include <sys/xattr.h>
+#endif
 
 namespace CloverNT::Plugin {
 auto PluginManager::currentPlugin() -> std::shared_ptr<Plugin> {
@@ -60,6 +65,24 @@ struct TempDir {
         std::filesystem::remove_all(path, ec);
     }
 };
+
+#if defined(CloverNT_SYSTEM_MACOS)
+void testLibraryLoadPreservesSiblingMetadata() {
+    TempDir tmp("clover-plugin-metadata");
+    const auto sibling = tmp.path / "other.dylib";
+    std::ofstream(sibling) << "unrelated fixture";
+    constexpr std::string_view marker = "0081;00000000;CloverPluginTests;";
+    CHECK(::setxattr(sibling.c_str(), "com.apple.quarantine", marker.data(), marker.size(), 0, 0) == 0);
+
+    CloverNT::Utils::DynamicLibrary library;
+    CHECK(!library.load(tmp.path / "missing.dylib", tmp.path));
+    CHECK(!library.isLoaded());
+    std::string actual(marker.size(), '\0');
+    CHECK(::getxattr(sibling.c_str(), "com.apple.quarantine", actual.data(), actual.size(), 0, 0) ==
+          static_cast<ssize_t>(marker.size()));
+    CHECK(actual == marker);
+}
+#endif
 
 auto writePluginManifest(std::filesystem::path const& root,
                          const std::string_view       dirName,
@@ -806,6 +829,9 @@ void testSortJsUnitOrderTopological() {
 
 int main() {
     try {
+#if defined(CloverNT_SYSTEM_MACOS)
+        testLibraryLoadPreservesSiblingMetadata();
+#endif
         testOwnerKeyRegistryAndLifetime();
         testPluginLoaderUnitProtocol();
         testMixedManifestParsingAndValidation();

@@ -83,6 +83,10 @@ CloverLoader --console
 
 加载成功后，打开 QQ 设置窗口即可在左侧导航栏底部看到 **CloverNT** 入口。
 
+在 macOS 上，已通过 CloverTools 生成应用包的用户可以直接打开 `~/Applications/QQ-Clover.app`。
+命令行启动器会在启动前检查插件签名。CloverCore 加载原生插件时保留已安装文件的签名和扩展属性，
+并在系统拒绝加载时返回原始错误。遇到签名错误时，请先核对日志中的文件路径和插件来源。
+
 详细的命令行参数、`config.toml` 配置与排障指南请参阅
 **[安装与部署文档](https://clovernt.github.io/docs/core/getting-started/installation)**。
 

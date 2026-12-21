@@ -215,6 +215,36 @@ function recordingContext(): RecordingContext {
     };
 }
 
+void test("preload import.meta URLs stay relative when the plugin and SDK live under a symlink", () => {
+    const root = fs.mkdtempSync(join(scratch, "preload-real-"));
+    const alias = join(scratch, "preload-alias");
+    fs.symlinkSync(root, alias, "junction");
+    const pluginDir = join(alias, "plugins", "Demo");
+    const sdkDir = join(alias, "framework", "sdk", "sdk");
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.mkdirSync(sdkDir, { recursive: true });
+    fs.writeFileSync(join(sdkDir, "index.js"), "export const sdkUrl = import.meta.url;");
+    const entryPath = join(pluginDir, "preload.mjs");
+    fs.writeFileSync(entryPath, [
+        "import { sdkUrl } from '@clovernt/sdk';",
+        "export default function(ctx) { ctx.send(import.meta.url, sdkUrl); }",
+    ].join("\n"));
+
+    const code = helpers.compilePreloadBundle({
+        ownerKey: "Demo",
+        pluginDir,
+        entryPath,
+        coreDir: alias,
+        epoch: 1,
+    });
+    const { sent, ctx } = recordingContext();
+    const factory = vm.runInNewContext(code) as SandboxFactory;
+    void factory(rejectSandboxRequire, ctx);
+    assert.deepEqual(sent, [
+        ["clover://plugin/Demo/preload.mjs", "clover://sdk/sdk/index.js"],
+    ]);
+});
+
 void test("preload function entry returns its cleanup function", () => {
     const { sent, ctx } = recordingContext();
     const result = runPreload({

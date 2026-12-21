@@ -28,7 +28,7 @@ import type {
     VariableDeclaration,
     VariableDeclarator,
 } from "acorn";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, join, posix, relative, resolve } from "node:path";
 
@@ -862,11 +862,17 @@ export function compilePreloadBundle(options: CompilePreloadOptions): string {
         return cached;
     }
 
-    const sdkDir = locateSdkDir(options.coreDir);
     const entryReal = safeRealpathWithin(options.entryPath, options.pluginDir);
     if (!entryReal) {
         throw new Error(`Preload entry resolves outside plugin directory: ${options.entryPath}`);
     }
+
+    // Resolved modules use real paths. Match their roots even under macOS /var -> /private/var.
+    const pluginDir = realpathSync(options.pluginDir);
+    const sdkPath = locateSdkDir(options.coreDir);
+    const sdkDir = sdkPath === null
+        ? null
+        : realpathSync(sdkPath);
 
     const modules = new Map<string, DiscoveredModule>();
     const idByPath = new Map<string, string>();
@@ -892,7 +898,7 @@ export function compilePreloadBundle(options: CompilePreloadOptions): string {
         }
         else {
             format = detectFileFormat(filePath, rawSource, {
-                pluginDir: options.pluginDir,
+                pluginDir,
                 manifestFormat: options.manifestFormat,
             });
         }
@@ -925,7 +931,7 @@ export function compilePreloadBundle(options: CompilePreloadOptions): string {
             if (record.resolved.has(specifier)) {
                 continue;
             }
-            const target = resolveImportSpecifier(specifier, filePath, options.pluginDir, sdkDir);
+            const target = resolveImportSpecifier(specifier, filePath, pluginDir, sdkDir);
             record.resolved.set(specifier, target);
             if (!target.external) {
                 discover(target.filePath);
@@ -1058,7 +1064,7 @@ export function compilePreloadBundle(options: CompilePreloadOptions): string {
             if (record.format === "json") {
                 return `${JSON.stringify(record.id)}: function(__module) { __module.exports = ${record.rawSource}; }`;
             }
-            const metaUrl = computeMetaUrl(options.ownerKey, options.pluginDir, sdkDir, record.filePath);
+            const metaUrl = computeMetaUrl(options.ownerKey, pluginDir, sdkDir, record.filePath);
             const dep = resolveDep(record);
             const code = record.format === "esm"
                 ? transformEsmModule(record.rawSource, record.filePath, metaUrl, dep, record.async)
