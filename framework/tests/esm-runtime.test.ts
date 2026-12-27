@@ -1,6 +1,6 @@
-import type { ActiveJsUnit, CloverBinding } from "../src/main/binding";
-import type { CloverLogger } from "../src/sdk/shared/log";
-import type { PreloadEntry, RendererEntry } from "../src/shared/ipc";
+import type { ActiveJsUnit, CloverBinding } from "../packages/main/src/binding";
+import type { PreloadEntry, RendererEntry } from "../packages/protocol/src/ipc";
+import type { CloverLogger } from "../packages/sdk/src/shared/log";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -220,7 +220,7 @@ void test("preload import.meta URLs stay relative when the plugin and SDK live u
     const alias = join(scratch, "preload-alias");
     fs.symlinkSync(root, alias, "junction");
     const pluginDir = join(alias, "plugins", "Demo");
-    const sdkDir = join(alias, "framework", "sdk", "sdk");
+    const sdkDir = join(alias, "framework", "sdk");
     fs.mkdirSync(pluginDir, { recursive: true });
     fs.mkdirSync(sdkDir, { recursive: true });
     fs.writeFileSync(join(sdkDir, "index.js"), "export const sdkUrl = import.meta.url;");
@@ -241,7 +241,7 @@ void test("preload import.meta URLs stay relative when the plugin and SDK live u
     const factory = vm.runInNewContext(code) as SandboxFactory;
     void factory(rejectSandboxRequire, ctx);
     assert.deepEqual(sent, [
-        ["clover://plugin/Demo/preload.mjs", "clover://sdk/sdk/index.js"],
+        ["clover://plugin/Demo/preload.mjs", "clover://sdk/index.js"],
     ]);
 });
 
@@ -428,16 +428,20 @@ void test("preload CommonJS entry cannot require a top-level-await module", () =
 void test("resolveCloverUrlToFile serves active SDK and plugin files with @v<epoch> and blocks traversal", () => {
     const root = fs.mkdtempSync(join(scratch, "proto-"));
     const sdkDir = join(root, "sdk");
+    const frameworkDir = join(root, "framework");
     const pluginDir = join(root, "plugins", "Alpha");
     const secretDir = join(root, "secret");
     fs.mkdirSync(join(sdkDir, "sdk"), { recursive: true });
+    fs.mkdirSync(frameworkDir, { recursive: true });
     fs.mkdirSync(join(pluginDir, "ui"), { recursive: true });
     fs.mkdirSync(secretDir, { recursive: true });
 
-    const sdkEntry = join(sdkDir, "sdk", "index.js");
+    const sdkEntry = join(sdkDir, "index.js");
+    const rendererEntry = join(frameworkDir, "clovernt-renderer.js");
     const uiEntry = join(pluginDir, "ui", "panel.js");
     const secretFile = join(secretDir, "token.txt");
     fs.writeFileSync(sdkEntry, "export {};");
+    fs.writeFileSync(rendererEntry, "export {};");
     fs.writeFileSync(uiEntry, "export const ok = true;");
     fs.writeFileSync(secretFile, "top-secret");
 
@@ -450,32 +454,34 @@ void test("resolveCloverUrlToFile serves active SDK and plugin files with @v<epo
         },
     ];
 
-    assert.equal(helpers.resolveCloverUrlToFile("clover://sdk/sdk/index.js", sdkDir, getUnits), fs.realpathSync(sdkEntry));
-    assert.equal(helpers.resolveCloverUrlToFile("clover://plugin/Alpha%23ui/@v3/ui/panel.js", sdkDir, getUnits), fs.realpathSync(uiEntry));
-    assert.equal(helpers.resolveCloverUrlToFile("clover://plugin/Alpha/ui/panel.js", sdkDir, getUnits), fs.realpathSync(uiEntry));
+    assert.equal(helpers.resolveCloverUrlToFile("clover://sdk/index.js", sdkDir, getUnits, frameworkDir), fs.realpathSync(sdkEntry));
+    assert.equal(helpers.resolveCloverUrlToFile("clover://framework/clovernt-renderer.js", sdkDir, getUnits, frameworkDir), fs.realpathSync(rendererEntry));
+    assert.equal(helpers.resolveCloverUrlToFile("clover://plugin/Alpha%23ui/@v3/ui/panel.js", sdkDir, getUnits, frameworkDir), fs.realpathSync(uiEntry));
+    assert.equal(helpers.resolveCloverUrlToFile("clover://plugin/Alpha/ui/panel.js", sdkDir, getUnits, frameworkDir), fs.realpathSync(uiEntry));
 
     for (const bad of [
         "clover://plugin/Alpha%23ui/@v3/../../secret/token.txt",
         "clover://plugin/Alpha%23ui/%2e%2e/secret/token.txt",
         "clover://plugin/UnloadedPlugin/ui/panel.js",
+        "clover://framework/../secret/token.txt",
         "clover://sdk/ ../secret/token.txt",
         "https://example.com/ui/panel.js",
     ]) {
-        assert.equal(helpers.resolveCloverUrlToFile(bad, sdkDir, getUnits), null, bad);
+        assert.equal(helpers.resolveCloverUrlToFile(bad, sdkDir, getUnits, frameworkDir), null, bad);
     }
 });
 
 void test("resolveBuiltinSdkFile generically resolves clover:* and @clovernt/sdk/* with builtins priority and sdk fallback", () => {
     const sdkDir = fs.mkdtempSync(join(scratch, "sdk-generic-"));
-    fs.mkdirSync(join(sdkDir, "sdk", "builtins"), { recursive: true });
+    fs.mkdirSync(join(sdkDir, "builtins"), { recursive: true });
     fs.mkdirSync(join(sdkDir, "shared"), { recursive: true });
 
-    const ntSdk = join(sdkDir, "sdk", "nt.js");
-    const ntBuiltin = join(sdkDir, "sdk", "builtins", "nt.js");
-    const msgSdk = join(sdkDir, "sdk", "msg.js");
-    const customBuiltin = join(sdkDir, "sdk", "builtins", "custom-mod.js");
-    const customSdk = join(sdkDir, "sdk", "extra-mod.js");
-    const ambientDecl = join(sdkDir, "sdk", "builtins", "ambient.d.js");
+    const ntSdk = join(sdkDir, "nt.js");
+    const ntBuiltin = join(sdkDir, "builtins", "nt.js");
+    const msgSdk = join(sdkDir, "msg.js");
+    const customBuiltin = join(sdkDir, "builtins", "custom-mod.js");
+    const customSdk = join(sdkDir, "extra-mod.js");
+    const ambientDecl = join(sdkDir, "builtins", "ambient.d.js");
     const sharedWire = join(sdkDir, "shared", "wire.js");
 
     for (const f of [
@@ -595,4 +601,10 @@ void test("installPluginEntries emits preload and renderer entries in the exact 
         "QQ_Telegram",
         "QQ_WinUI3",
     ]);
+    assert.deepEqual(rendererEntries[0], {
+        name: "clovernt-ui",
+        mode: "esm",
+        moduleUrl: "clover://framework/clovernt-renderer.js",
+        epoch: 0,
+    });
 });

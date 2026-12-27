@@ -1,7 +1,16 @@
 name: build
 
 on:
-  workflow_call: { }
+  workflow_call:
+    inputs:
+      buildNative:
+        type: boolean
+        required: false
+        default: true
+      version:
+        type: string
+        required: false
+        default: ""
 
 env:
   LLVM_VERSION: "22"
@@ -14,6 +23,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
+      CLOVERNT_VERSION_OVERRIDE: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -31,7 +41,7 @@ jobs:
           -D CMAKE_BUILD_TYPE=Release
           -D CMAKE_C_COMPILER=clang-${{ env.LLVM_VERSION }} -D CMAKE_CXX_COMPILER=clang++-${{ env.LLVM_VERSION }}
           &&
-          cmake --build build --target CloverDts
+          cmake --build build --target CloverSyncDts
       - uses: pnpm/action-setup@v6
         with:
           version: 12
@@ -63,6 +73,7 @@ jobs:
   build:
     name: Build (${{ matrix.target.label }})
     needs: framework
+    if: inputs.buildNative
     strategy:
       fail-fast: false
       matrix:
@@ -113,6 +124,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
+      CLOVERNT_VERSION_OVERRIDE: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -177,7 +189,7 @@ jobs:
           -D CLOVERNT_GENERATE_DTS=OFF
 
       - name: Build Desktop
-        run: cmake --build build-desktop
+        run: cmake --build build-desktop ${{ matrix.target.os == 'macos' && (matrix.target.arch == 'arm64' && '--parallel 3' || '--parallel 4') || '' }}
 
       - name: Test Desktop
         run: ctest --test-dir build-desktop --output-on-failure
@@ -211,7 +223,7 @@ jobs:
           -D CLOVERNT_GENERATE_DTS=OFF
 
       - name: Build Headless
-        run: cmake --build build-headless
+        run: cmake --build build-headless ${{ matrix.target.os == 'macos' && (matrix.target.arch == 'arm64' && '--parallel 3' || '--parallel 4') || '' }}
 
       - name: Test Headless
         run: ctest --test-dir build-headless --output-on-failure
@@ -238,6 +250,8 @@ jobs:
           Copy-Item -Recurse sdk-dist out-desktop/CloverCore/framework/sdk
           Copy-Item -Recurse build-headless/dist/CloverCore out-headless/CloverCore
           New-Item -ItemType Directory -Force out-headless/CloverCore/framework | Out-Null
+          Copy-Item framework-dist/clovernt-debug.cjs out-headless/CloverCore/framework/
+          Copy-Item framework-dist/electron-headless.js out-headless/CloverCore/framework/
           Copy-Item -Recurse sdk-dist out-headless/CloverCore/framework/sdk
 
       - name: Stage (Linux)
@@ -251,6 +265,8 @@ jobs:
           cp -r build-headless/dist/CloverCore out-headless/CloverCore
           strip --strip-unneeded out-headless/CloverCore/CloverCore.so || true
           mkdir -p out-headless/CloverCore/framework
+          cp framework-dist/clovernt-debug.cjs out-headless/CloverCore/framework/
+          cp framework-dist/electron-headless.js out-headless/CloverCore/framework/
           cp -r sdk-dist out-headless/CloverCore/framework/sdk
 
       - name: Stage (macOS)
@@ -267,6 +283,8 @@ jobs:
           strip -x out-headless/CloverCore/CloverCore.dylib || true
           codesign --force --sign - --timestamp=none out-headless/CloverCore/CloverCore.dylib
           mkdir -p out-headless/CloverCore/framework
+          cp framework-dist/clovernt-debug.cjs out-headless/CloverCore/framework/
+          cp framework-dist/electron-headless.js out-headless/CloverCore/framework/
           cp -r sdk-dist out-headless/CloverCore/framework/sdk
 
       - name: Upload Desktop

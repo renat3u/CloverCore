@@ -1,4 +1,5 @@
 #pragma once
+
 #include <CloverNT/Core/Bindings/Nt/CommonBinding.hpp>
 
 #include <cstdint>
@@ -6,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace CloverNT::Core::Modules::bridge {
+namespace CloverNT::Core::Bindings {
 
 class NtGroupApi : public Alka::Trackable {
 public:
@@ -38,10 +39,8 @@ public:
                                        UinParam                    userUin,
                                        std::string                 specialTitle,
                                        std::optional<std::int64_t> durationSeconds) const -> Alka::Promise<>;
-    [[nodiscard]] auto setIdentityTitleInfo(UinParam                   groupId,
-                                            UinParam                   userUin,
-                                            std::int32_t               titleId,
-                                            std::optional<std::string> titleText) const -> Alka::Promise<>;
+    [[nodiscard]] auto setIdentityTitleInfo(UinParam groupId, UinParam userUin, std::int32_t titleId) const
+            -> Alka::Promise<>;
     [[nodiscard]] auto setName(UinParam groupId, std::string groupName) const -> Alka::Promise<>;
     [[nodiscard]] auto setRemark(UinParam groupId, std::string remark) const -> Alka::Promise<>;
     [[nodiscard]] auto setMsgMask(UinParam groupId, std::int32_t maskType) const -> Alka::Promise<>;
@@ -60,8 +59,12 @@ public:
 
     [[nodiscard]] auto getEssenceMessages(UinParam groupId) const
             -> Alka::Promise<std::vector<Nt::GroupEssenceMessage>>;
-    [[nodiscard]] auto addEssenceMessage(UinParam groupId, std::int32_t messageId) const -> Alka::Promise<>;
-    [[nodiscard]] auto removeEssenceMessage(UinParam groupId, std::int32_t messageId) const -> Alka::Promise<>;
+    [[nodiscard]] auto addEssenceMessage(UinParam groupId, std::string msgId) const -> Alka::Promise<>;
+    [[nodiscard]] auto removeEssenceMessage(UinParam groupId, std::string msgId) const -> Alka::Promise<>;
+    [[nodiscard]] auto addEssenceMessageBySeq(UinParam groupId, std::int64_t msgSeq, std::int64_t msgRandom) const
+            -> Alka::Promise<>;
+    [[nodiscard]] auto removeEssenceMessageBySeq(UinParam groupId, std::int64_t msgSeq, std::int64_t msgRandom) const
+            -> Alka::Promise<>;
 
     [[nodiscard]] auto getHonorInfo(UinParam groupId, std::optional<std::string> type) const
             -> Alka::Promise<Nt::GroupHonorInfo>;
@@ -74,12 +77,11 @@ public:
             -> Alka::Promise<>;
 };
 
-} // namespace CloverNT::Core::Modules::bridge
+} // namespace CloverNT::Core::Bindings
 
 template <>
-struct Alka::Bind<CloverNT::Core::Modules::bridge::NtGroupApi>
-    : Class<CloverNT::Core::Modules::bridge::NtGroupApi, "NtGroupApi"> {
-    using G                       = CloverNT::Core::Modules::bridge::NtGroupApi;
+struct Alka::Bind<CloverNT::Core::Bindings::NtGroupApi> : Class<CloverNT::Core::Bindings::NtGroupApi, "NtGroupApi"> {
+    using G                       = CloverNT::Core::Bindings::NtGroupApi;
     static constexpr auto doc     = "QQNT group administration, bulletins, essence, honor, and join requests service.";
     static constexpr auto members = Alka::members(
             Alka::method<&G::getList>(arg("forceRefresh")),
@@ -97,7 +99,7 @@ struct Alka::Bind<CloverNT::Core::Modules::bridge::NtGroupApi>
             Alka::method<&G::setCard>(arg("groupId"), arg("userUin"), arg("card")),
             Alka::method<&G::setSpecialTitle>(
                     arg("groupId"), arg("userUin"), arg("specialTitle"), arg("durationSeconds")),
-            Alka::method<&G::setIdentityTitleInfo>(arg("groupId"), arg("userUin"), arg("titleId"), arg("titleText")),
+            Alka::method<&G::setIdentityTitleInfo>(arg("groupId"), arg("userUin"), arg("titleId")),
             Alka::method<&G::setName>(arg("groupId"), arg("groupName")),
             Alka::method<&G::setRemark>(arg("groupId"), arg("remark")),
             Alka::method<&G::setMsgMask>(arg("groupId"), arg("maskType")),
@@ -109,8 +111,10 @@ struct Alka::Bind<CloverNT::Core::Modules::bridge::NtGroupApi>
             Alka::method<&G::sendAnnouncement>(arg("groupId"), arg("content"), arg("imageFile"), arg("pinned")),
             Alka::method<&G::deleteAnnouncement>(arg("groupId"), arg("noticeId")),
             Alka::method<&G::getEssenceMessages>(arg("groupId")),
-            Alka::method<&G::addEssenceMessage>(arg("groupId"), arg("messageId")),
-            Alka::method<&G::removeEssenceMessage>(arg("groupId"), arg("messageId")),
+            Alka::method<&G::addEssenceMessage>(arg("groupId"), arg("msgId")),
+            Alka::method<&G::removeEssenceMessage>(arg("groupId"), arg("msgId")),
+            Alka::method<&G::addEssenceMessageBySeq>(arg("groupId"), arg("msgSeq"), arg("msgRandom")),
+            Alka::method<&G::removeEssenceMessageBySeq>(arg("groupId"), arg("msgSeq"), arg("msgRandom")),
             Alka::method<&G::getHonorInfo>(arg("groupId"), arg("type")),
             Alka::method<&G::signIn>(arg("groupId")),
             Alka::method<&G::requestJoinGroup>(arg("groupId"), arg("comment")),

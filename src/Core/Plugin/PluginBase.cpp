@@ -45,11 +45,11 @@ std::filesystem::path const& PluginBase::directory() const {
 }
 
 std::filesystem::path PluginBase::dataDir() const {
-    return Host::pluginDataDirectory(name());
+    return Host::GetPluginDataDirectory(name());
 }
 
 std::filesystem::path PluginBase::configDir() const {
-    return Host::pluginConfigDirectory(name());
+    return Host::GetPluginConfigDirectory(name());
 }
 
 Host::EnvironmentInfo PluginBase::env() const {
@@ -58,6 +58,14 @@ Host::EnvironmentInfo PluginBase::env() const {
 
 Storage::PluginStorage& PluginBase::storage() const {
     return self().storage();
+}
+
+Storage::PluginStorage& PluginBase::storage(const Storage::StorageBackend backend) const {
+    return self().storage(backend);
+}
+
+Expected<std::shared_ptr<Storage::SqliteDatabase>> PluginBase::sqlite(const std::string_view filename) const {
+    return self().sqlite(filename);
 }
 
 } // namespace CloverNT::Plugin

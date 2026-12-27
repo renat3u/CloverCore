@@ -11,12 +11,15 @@ const require = createRequire(import.meta.url);
 
 interface BuiltMessage {
     type?: string;
-    uin?: bigint;
+    uin?: number;
+    msgId?: string;
+    msgSeq?: number;
+    id?: number;
     text?: string;
 }
 
 interface MessageBuilderInstance {
-    reply: (id: number) => MessageBuilderInstance;
+    reply: (msgId: string, msgSeq?: number | bigint) => MessageBuilderInstance;
     at: (uin: number, name?: string) => MessageBuilderInstance;
     text: (text: string) => MessageBuilderInstance;
     face: (id: number) => MessageBuilderInstance;
@@ -93,7 +96,7 @@ void test("published SDK resolves in a downstream plugin without exposing framew
         assert.ok(existsSync(join(output, f)), `${f} is shipped`);
     }
 
-    const sdk = (await import(pathToFileURL(join(output, "sdk", "index.js")).href)) as unknown as SdkModule;
+    const sdk = (await import(pathToFileURL(join(output, "index.js")).href)) as unknown as SdkModule;
     assert.deepEqual(Object.keys(sdk).sort(), [
         "ChatType",
         "EventPriority",
@@ -105,13 +108,14 @@ void test("published SDK resolves in a downstream plugin without exposing framew
         "WireFlags",
         "WireReader",
         "WireWriter",
+        "arg",
         "clovernt",
         "cloverntPreload",
         "cloverntRenderer",
+        "createCommandsFacade",
         "decodeWire",
         "decodeWireArgs",
         "definePlugin",
-        "definePreload",
         "definePreloadPlugin",
         "defineRendererPlugin",
         "encodeWire",
@@ -119,7 +123,9 @@ void test("published SDK resolves in a downstream plugin without exposing framew
         "encodeWireError",
         "encodeWireVoid",
         "fnv1a64",
+        "formatDurationMs",
         "nt",
+        "parseDurationDefault",
         "seg",
     ]);
     assert.equal(sdk.definePlugin(setup), setup);
@@ -133,7 +139,7 @@ void test("published SDK resolves in a downstream plugin without exposing framew
     assert.ok(sdk.EventPriority.High < sdk.EventPriority.Highest);
 
     const built = new sdk.MessageBuilder()
-        .reply(42)
+        .reply("7400000042", 88)
         .at(10001, "Alice")
         .text(" hello ")
         .face(14)
@@ -141,9 +147,13 @@ void test("published SDK resolves in a downstream plugin without exposing framew
         .build();
     assert.equal(built.length, 5);
     assert.equal(built[0].type, "reply");
+    assert.equal(built[0].msgId, "7400000042");
+    assert.equal(built[0].msgSeq, 88);
     assert.equal(built[1].type, "at");
-    assert.equal(built[1].uin, 10001n);
+    assert.equal(built[1].uin, 10001);
     assert.equal(built[2].text, " hello ");
+    assert.equal(built[3].type, "face");
+    assert.equal(built[3].id, 14);
     assert.equal(sdk.Peers.group(987654).chatType, sdk.ChatType.Group);
     assert.equal(sdk.Peers.group(987654).peerUid, "987654");
 
@@ -151,14 +161,19 @@ void test("published SDK resolves in a downstream plugin without exposing framew
     const encodedSample = sdk.encodeWire(sampleSchema, { seq: 7, tag: "sdk" });
     assert.deepEqual(sdk.decodeWire(sampleSchema, encodedSample), { seq: 7, tag: "sdk" });
 
-    const builtinNt = (await import(pathToFileURL(join(output, "sdk", "builtins", "nt.js")).href)) as unknown as Record<string, unknown>;
-    const builtinEvents = (await import(pathToFileURL(join(output, "sdk", "builtins", "events.js")).href)) as unknown as Record<string, unknown>;
-    const builtinBridge = (await import(pathToFileURL(join(output, "sdk", "builtins", "bridge.js")).href)) as unknown as Record<string, unknown>;
-    const builtinStorage = (await import(pathToFileURL(join(output, "sdk", "builtins", "storage.js")).href)) as unknown as Record<string, unknown>;
-    const builtinPreload = (await import(pathToFileURL(join(output, "sdk", "builtins", "preload.js")).href)) as unknown as Record<string, unknown> & BuiltinPreloadModule;
-    const builtinRenderer = (await import(pathToFileURL(join(output, "sdk", "builtins", "renderer.js")).href)) as unknown as Record<string, unknown> & BuiltinRendererModule;
-    const builtinElectron = (await import(pathToFileURL(join(output, "sdk", "builtins", "electron-headless.js")).href)) as unknown as BuiltinElectronModule;
-    assert.equal(typeof builtinNt.msg, "object");
+    const builtinNt = (await import(pathToFileURL(join(output, "builtins", "nt.js")).href)) as unknown as Record<string, unknown>;
+    const builtinEvents = (await import(pathToFileURL(join(output, "builtins", "events.js")).href)) as unknown as Record<string, unknown>;
+    const builtinCommands = (await import(pathToFileURL(join(output, "builtins", "commands.js")).href)) as unknown as Record<string, unknown>;
+    const builtinBridge = (await import(pathToFileURL(join(output, "builtins", "bridge.js")).href)) as unknown as Record<string, unknown>;
+    const builtinStorage = (await import(pathToFileURL(join(output, "builtins", "storage.js")).href)) as unknown as Record<string, unknown>;
+    const builtinPreload = (await import(pathToFileURL(join(output, "builtins", "preload.js")).href)) as unknown as Record<string, unknown> & BuiltinPreloadModule;
+    const builtinRenderer = (await import(pathToFileURL(join(output, "builtins", "renderer.js")).href)) as unknown as Record<string, unknown> & BuiltinRendererModule;
+    assert.equal(existsSync(join(output, "builtins", "electron-headless.js")), false, "headless electron shim is not published in @clovernt/sdk");
+    assert.equal(existsSync(join(output, "sdk")), false, "dist/sdk is flattened without redundant sdk/sdk nesting");
+    const builtinElectron = (await import(pathToFileURL(join(root, "dist", "framework", "electron-headless.js")).href)) as unknown as BuiltinElectronModule;
+    assert.equal(typeof builtinNt.message, "object");
+    assert.equal(typeof builtinNt.ocr, "object");
+    assert.equal(typeof builtinNt.cache, "object");
     assert.equal(typeof builtinNt.auth, "object");
     assert.equal(typeof builtinNt.friend, "object");
     assert.equal(typeof builtinNt.user, "object");
@@ -167,8 +182,15 @@ void test("published SDK resolves in a downstream plugin without exposing framew
     assert.equal(typeof builtinNt.vas, "object");
     assert.equal(typeof builtinNt.isReady, "function");
     assert.equal(typeof builtinEvents.on, "function");
+    assert.equal(typeof builtinCommands.command, "function");
+    assert.equal(typeof builtinCommands.arg, "object");
+    assert.equal(typeof builtinCommands.execute, "function");
+    assert.equal(typeof builtinCommands.effectiveChatMode, "function");
+    assert.equal(typeof builtinCommands.isChatEnabled, "function");
     assert.equal(typeof builtinBridge.handle, "function");
     assert.equal(typeof builtinStorage.config, "function");
+    assert.equal(typeof builtinStorage.storage, "function");
+    assert.equal(typeof builtinStorage.sqlite, "function");
     assert.equal(typeof builtinPreload.bridge, "object");
     assert.equal(typeof builtinPreload.log, "function");
     assert.equal(typeof builtinPreload.invoke, "function");
@@ -195,19 +217,21 @@ void test("published SDK resolves in a downstream plugin without exposing framew
     assert.deepEqual(builtinElectron.BrowserWindow.getAllWindows(), []);
 
     writeFileSync(join(consumer, "consumer.ts"), [
-        "import {ChatType, clovernt, decodeWire, definePlugin, definePreload, encodeWire, EventPriority, MessageBuilder, nt, Peers, seg, Wire, type Bridge, type CloverBuiltinEventMap, type CloverContext, type CloverRendererBridgeApi, type HostEnvironment, type InferWire, type NtClientApi, type Packet, type PluginListing, type PreloadCleanup, type PreloadHooks, type PreloadSetup, type SettingsPageConfig, type SettingsPagePlacement} from \"@clovernt/sdk\";",
+        "import {ChatType, clovernt, decodeWire, definePlugin, encodeWire, EventPriority, MessageBuilder, nt, Peers, seg, Wire, type Bridge, type CloverBuiltinEventMap, type CloverContext, type CloverRendererBridgeApi, type HostEnvironment, type InferWire, type NtClientApi, type Packet, type PluginListing, type PreloadCleanup, type PreloadPluginHooks, type PreloadPluginSetup, type SettingsPageConfig, type SettingsPagePlacement} from \"@clovernt/sdk\";",
         "import {nt as subpathNt} from \"@clovernt/sdk/nt\";",
-        "import {definePreload as subpathDefinePreload} from \"@clovernt/sdk/preload\";",
+        "import {definePreloadPlugin as subpathDefinePreload} from \"@clovernt/sdk/plugin\";",
         "import {MessageBuilder as SubpathBuilder, seg as subpathSeg} from \"@clovernt/sdk/msg\";",
-        "import {msg as virtMsg, auth as virtAuth, friend as virtFriend, user as virtUser, isReady as virtReady} from \"clover:nt\";",
+        "import {message as virtMsg, ocr as virtOcr, cache as virtCache, auth as virtAuth, friend as virtFriend, user as virtUser, isReady as virtReady} from \"clover:nt\";",
         "import {on as virtOn, EventPriority as VirtPrio} from \"clover:events\";",
+        "import {arg as virtArg, command as virtCommand, effectiveChatMode as virtEffMode, execute as virtExecCmd, isChatEnabled as virtChatEnabled, softEnum as virtSoftEnum} from \"clover:commands\";",
+        "import {arg as subpathArg, type CommandChatMode, type EffectiveCommandChatMode} from \"@clovernt/sdk/commands\";",
         "import {handle as virtHandle} from \"clover:bridge\";",
-        "import {config as virtConfig, storage as virtStore} from \"clover:storage\";",
+        "import {config as virtConfig, sqlite as virtSqlite, storage as virtStore} from \"clover:storage\";",
         "import {cloverntPreload as corePreload} from \"clover:core\";",
         "import {bridge as preloadBridge, definePreloadPlugin as virtDefPreload, invoke as preloadInvoke, log as preloadLog, on as preloadOn, send as preloadSend} from \"clover:preload\";",
         "import {page as virtPage, dom as virtDom, webpack as virtWebpack, stores as virtStores, vue as virtVue, chat as virtChat, ui as virtUi, defineRendererPlugin as virtDefRenderer} from \"clover:renderer\";",
-        "import {cloverntPreload, cloverntRenderer, definePreloadPlugin, defineRendererPlugin, type Cleanup, type CloverFontSettings, type CloverPanelHandle, type CloverPluginInfo, type CloverPreloadContext, type CloverRendererContext, type CloverRuntimeInfo, type PreloadCloverApi} from \"@clovernt/sdk\";",
-        "void subpathNt; void SubpathBuilder; void subpathSeg; void virtMsg; void virtAuth; void virtFriend; void virtUser; void virtReady; void virtOn; void VirtPrio; void virtHandle; void virtConfig; void virtStore; void corePreload; void preloadBridge; void virtDefPreload; void preloadInvoke; void preloadLog; void preloadOn; void preloadSend; void virtPage; void virtDom; void virtWebpack; void virtStores; void virtVue; void virtChat; void virtUi; void virtDefRenderer; void cloverntPreload;",
+        "import {cloverntPreload, cloverntRenderer, definePreloadPlugin, defineRendererPlugin, type Cleanup, type CloverFontSettings, type CloverPanelHandle, type CloverPluginInfo, type CloverPreloadContext, type CloverRendererContext, type CloverRuntimeInfo, type ManifestStorageBackend, type PreloadCloverApi, type StorageBackendType, type TypedPluginStorage, type TypedSqliteDatabase, type TypedStorageCollection} from \"@clovernt/sdk\";",
+        "void subpathNt; void SubpathBuilder; void subpathSeg; void virtMsg; void virtOcr; void virtCache; void virtAuth; void virtFriend; void virtUser; void virtReady; void virtOn; void VirtPrio; void virtArg; void virtCommand; void virtEffMode; void virtExecCmd; void virtChatEnabled; void virtSoftEnum; void subpathArg; void virtHandle; void virtConfig; void virtSqlite; void virtStore; void corePreload; void preloadBridge; void virtDefPreload; void preloadInvoke; void preloadLog; void preloadOn; void preloadSend; void virtPage; void virtDom; void virtWebpack; void virtStores; void virtVue; void virtChat; void virtUi; void virtDefRenderer; void cloverntPreload;",
         "definePreloadPlugin((ctx: CloverPreloadContext) => {",
         "    const apiCheck: PreloadCloverApi = ctx; void apiCheck;",
         "    const pluginName: string = ctx.name; ctx.logger.info(pluginName);",
@@ -247,7 +271,55 @@ void test("published SDK resolves in a downstream plugin without exposing framew
         "    const offIpc: Cleanup = ctx.ipc.intercept(\"sendMsg\", { onRequest(args, c) { void args; void c.windowKind; } }, { priority: 0, windows: [\"main\", \"chat\"] }); offIpc();",
         "    const offWin: Cleanup = ctx.windows.onBeforeCreate(opts => { opts.width = 900; if (opts.webPreferences) opts.webPreferences.backgroundThrottling = false; }); offWin();",
         "    ctx.events.on(\"clovernt:vas-profile-change\", (ev) => { void ev.vasInfo.pendantId; });",
+        "    ctx.events.on(\"clovernt:command-executed\", (ev) => { const dur: number = ev.durationMs; const ok: boolean = ev.succeeded; void dur; void ok; });",
+        "    ctx.commands.command(\"status\", \"Status\").alias(\"stat\").execute(async (cmd) => { cmd.output.success(cmd.qualifiedName); });",
+        "    ctx.commands.command(\"group\", \"Group\").scopes(\"group\").role(\"groupAdmin\").permission(\"demo.group\").subcommand(\"mute\", \"Mute\").overload({",
+        "        target: virtArg.user(\"Target\").fallbackQuote(),",
+        "        duration: virtArg.duration(\"Duration\").default(\"10m\"),",
+        "        mode: virtArg.enum([\"soft\", \"hard\"] as const),",
+        "        reason: virtArg.rest(\"Reason\").optional(),",
+        "    }).flag(\"silent\", { short: \"s\" }).execute(async (cmd, args) => {",
+        "        const uin: number = args.target.uin;",
+        "        const secs: number = args.duration.seconds;",
+        "        const mode: \"soft\" | \"hard\" = args.mode;",
+        "        const reason: string | undefined = args.reason;",
+        "        const silent: boolean = cmd.flags.silent;",
+        "        void uin; void secs; void mode; void reason; void silent;",
+        "        // @ts-expect-error args.duration is CommandDuration, not string.",
+        "        const badDur: string = args.duration; void badDur;",
+        "        // @ts-expect-error args.mode is narrowed to \"soft\" | \"hard\".",
+        "        const badMode: \"other\" = args.mode; void badMode;",
+        "        // @ts-expect-error args.reason is optional (string | undefined).",
+        "        const badReason: string = args.reason; void badReason;",
+        "    });",
+        "    const se = ctx.commands.softEnum(\"targets\", [\"a\"]).add(\"b\"); void se.values();",
+        "    const cfgChatMode: CommandChatMode = ctx.commands.config().chatMode;",
+        "    const effChatMode: EffectiveCommandChatMode = ctx.commands.effectiveChatMode();",
+        "    const chatEnabled: boolean = ctx.commands.isChatEnabled();",
+        "    void cfgChatMode; void effChatMode; void chatEnabled;",
+        "    const offMw: Cleanup = ctx.commands.use(async (mw, next) => { void mw.command.qualifiedName; await next(); }); offMw();",
+        "    const offPerm: Cleanup = ctx.commands.setPermissionResolver((_origin, _cmd, node) => node.length > 0); offPerm();",
+        "    void ctx.commands.execute(\"/status\");",
         "    ctx.storage.set(\"counter\", 1);",
+        "    const countVal: number = ctx.storage.get(\"counter\", 0); const maybeCount: number | undefined = ctx.storage.get<number>(\"counter\"); void countVal; void maybeCount;",
+        "    const backendKind: StorageBackendType = ctx.storage.backend; const manifestBackend: ManifestStorageBackend = backendKind; void manifestBackend;",
+        "    interface TodoDoc { title: string; points: number; tags?: string[] }",
+        "    const todos: TypedStorageCollection<TodoDoc> = ctx.storage.collection<TodoDoc>(\"todos\");",
+        "    const todoId: string = todos.insert({ title: \"Write tests\", points: 5, tags: [\"sdk\"] });",
+        "    const oneTodo = todos.findOne({ points: { $gte: 3 }, \"meta.active\": true }); void oneTodo?._id; void oneTodo?.title;",
+        "    const manyTodos = todos.find({ $or: [{ title: { $contains: \"Write\" } }, { points: 5 }] }, { sort: { points: \"desc\" }, limit: 10, offset: 0 }); void manyTodos;",
+        "    todos.updateById(todoId, { $inc: { points: 1 }, $push: { tags: \"sqlite\" }, $set: { title: \"Done\" } });",
+        "    todos.ensureIndex(\"points\", { unique: false });",
+        "    // @ts-expect-error TypedStorageCollection rejects unknown top-level filter field.",
+        "    todos.find({ unknownField: 123 });",
+        "    // @ts-expect-error TypedStorageCollection $inc only accepts numeric fields of T.",
+        "    todos.updateById(todoId, { $inc: { title: 1 } });",
+        "    const txCount: number = ctx.storage.transaction(() => todos.count(), \"immediate\"); void txCount;",
+        "    const rawDb: TypedSqliteDatabase | null = ctx.storage.sqlite();",
+        "    const row = rawDb?.queryOne<{ cnt: number }>(\"SELECT COUNT(*) AS cnt FROM kv WHERE k = ?\", [\"counter\"]); void row?.cnt;",
+        "    const altStore: TypedPluginStorage = ctx.openStorage({ backend: \"json\", autoMigrate: false }); void altStore;",
+        "    const customDb: TypedSqliteDatabase = ctx.sqlite(\"analytics.db\", { readOnly: false }); customDb.run(\"INSERT INTO t VALUES (:x)\", { x: 1 });",
+        "    void clovernt.storage({ backend: \"sqlite\" }); void clovernt.storage(\"OtherPlugin\", { backend: \"json\" }); void clovernt.sqlite();",
         "    const cfg = ctx.config({ prefix: \"!\", enabled: true });",
         "    const prefix: string = cfg.get(\"prefix\"); cfg.set(\"enabled\", false); void prefix;",
         "    ctx.onReady((readyEv) => { void readyEv?.uin; });",
@@ -259,7 +331,7 @@ void test("published SDK resolves in a downstream plugin without exposing framew
         "        await msg.reply(new MessageBuilder().at(msg.senderUin).text(\" pong \").add(seg.face(14)));",
         "        await msg.react(66);",
         "        await msg.recall();",
-        "        await ctx.nt.msg.sendMessage(Peers.group(Number(msg.groupId)), [seg.text(\"ok\"), seg.dice(6)]);",
+        "        await ctx.nt.message.sendMessage(Peers.group(Number(msg.groupId)), [seg.text(\"ok\"), seg.dice(6)]);",
         "        void ChatType.Group;",
         "    });",
         "    ctx.events.on(\"clovernt:ready\", (_ready, ev) => {",
@@ -340,14 +412,15 @@ void test("published SDK resolves in a downstream plugin without exposing framew
         "void cloverntRenderer.runtime.setGuard;",
         "// @ts-expect-error The fonts are \"ui\" and \"mono\".",
         "void cloverntRenderer.fonts.set(\"emoji\", {family: \"x\"});",
-        "const subpathEntry: PreloadSetup = subpathDefinePreload((ctx: PreloadCloverApi): PreloadCleanup => () => void ctx.invoke(\"x\")); void subpathEntry;",
-        "const preloadEntry: PreloadSetup = definePreload((ctx) => () => void ctx.send(\"bye\")); void preloadEntry;",
+        "const subpathEntry: PreloadPluginSetup = subpathDefinePreload((ctx: CloverPreloadContext): PreloadCleanup => () => void ctx.invoke(\"x\")); void subpathEntry;",
+        "const preloadEntry: PreloadPluginSetup = definePreloadPlugin((ctx) => () => void ctx.send(\"bye\")); void preloadEntry;",
         "const preloadBridgeApi: CloverPreloadContext = {} as CloverPreloadContext; void preloadBridgeApi.bridge;",
-        "const preloadHooks: PreloadHooks = definePreload({onLoad: (ctx) => void ctx.log(\"p\").info(\"up\"), onUnload: () => {}}); void preloadHooks;",
-        "// @ts-expect-error Preload entries receive the preload context, not CloverContext.",
-        "definePreload((ctx: CloverContext) => {});",
+        "const preloadHooks: PreloadPluginHooks = definePreloadPlugin({onLoad: (ctx) => void ctx.log(\"p\").info(\"up\"), onUnload: () => {}}); void preloadHooks;",
+        "// @ts-expect-error Preload entries receive CloverPreloadContext, not CloverContext.",
+        "definePreloadPlugin((ctx: CloverContext) => {});",
         "// @ts-expect-error The preload cleanup takes no preload context.",
-        "definePreload({onLoad: () => {}, onUnload: (ctx: PreloadCloverApi) => ctx});",
+        "definePreloadPlugin({onLoad: () => {}, onUnload: (ctx: PreloadCloverApi) => ctx});",
+        "const voiceSeg = seg.voice(\"demo.silk\", 3); void voiceSeg;",
         "// @ts-expect-error Framework UI channels are not SDK exports.",
         "import type {Channel} from \"@clovernt/sdk\";",
         "// @ts-expect-error Framework IPC DTOs are not SDK exports.",
