@@ -26,6 +26,16 @@ clover_add_test(CloverPluginTests
         DEPS ${_base_test_deps}
 )
 
+if (APPLE)
+    add_library(CloverReloadFixture MODULE ReloadFixture.Darwin.cpp)
+    clover_configure_target_visibility(CloverReloadFixture)
+    target_include_directories(CloverReloadFixture PRIVATE "${PROJECT_SOURCE_DIR}/include")
+    target_link_libraries(CloverReloadFixture PRIVATE CloverNT::CompileOptions CloverNT::Libcxx CloverNT::Runtime)
+    add_dependencies(CloverPluginTests CloverReloadFixture)
+    target_compile_definitions(CloverPluginTests PRIVATE
+            CLOVER_RELOAD_FIXTURE_PATH="$<TARGET_FILE:CloverReloadFixture>")
+endif ()
+
 clover_add_test(CloverStorageTests
         SOURCES StorageTests.cpp
         MODULES ${_base_test_modules}

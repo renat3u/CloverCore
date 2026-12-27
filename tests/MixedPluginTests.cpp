@@ -31,6 +31,7 @@
 
 #if defined(CloverNT_SYSTEM_MACOS)
 #include <sys/xattr.h>
+#include <thread>
 #endif
 
 namespace CloverNT::Plugin {
@@ -44,6 +45,25 @@ namespace {
 using CloverNT::Test::TempDir;
 
 #if defined(CloverNT_SYSTEM_MACOS)
+void testRepeatedDarwinUnload() {
+    const std::filesystem::path file(CLOVER_RELOAD_FIXTURE_PATH);
+    for (int i = 0; i < 32; ++i) {
+        CloverNT::Utils::DynamicLibrary library;
+        CHECK(library.load(file, file.parent_path()));
+        const auto entry = library.getSymbol<int (*)()>("clover_test_reentry");
+        CHECK(entry);
+        const auto* probe = reinterpret_cast<const void*>(*entry);
+        CHECK(CloverNT::Utils::System::GetModuleHandleOf(probe) != nullptr);
+        CHECK((*entry)() == 1);
+        int workerResult = 0;
+        std::thread worker([&] { workerResult = (*entry)(); });
+        worker.join();
+        CHECK(workerResult == 2);
+        CHECK(library.close());
+        CHECK(CloverNT::Utils::System::GetModuleHandleOf(probe) == nullptr);
+    }
+}
+
 void testLibraryLoadPreservesSiblingMetadata() {
     TempDir tmp("clover-plugin-metadata");
     const auto sibling = tmp.path / "other.dylib";
@@ -867,6 +887,7 @@ int main() {
     return CloverNT::Test::RunSuite("CloverPluginTests", [] {
 #if defined(CloverNT_SYSTEM_MACOS)
         testLibraryLoadPreservesSiblingMetadata();
+        testRepeatedDarwinUnload();
 #endif
         testOwnerKeyRegistryAndLifetime();
         testPluginLoaderUnitProtocol();

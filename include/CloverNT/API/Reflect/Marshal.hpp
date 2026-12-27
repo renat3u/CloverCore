@@ -6,6 +6,7 @@
 #include <CloverNT/API/Reflect/Class.hpp>
 #include <CloverNT/API/Reflect/ClassDescriptor.hpp>
 #include <CloverNT/API/Reflect/Enum.hpp>
+#include <CloverNT/API/Utils/Reentry.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1292,34 +1293,23 @@ template <ReflectedClassType T>
 
     static Holder         holder{};
     static std::once_flag initFlag;
-    thread_local bool     initializing = false;
-    if (!initializing) {
-        std::call_once(initFlag, [] {
-            initializing = true;
-            struct ResetGuard {
-                bool& flag;
-                ~ResetGuard() {
-                    flag = false;
-                }
-            } guard{initializing};
-
-            if constexpr (!std::is_void_v<Base>) {
-                holder.desc.base = ClassDescriptorOf<Base>();
-                Detail::CollectBaseChain<Clean, Base>(holder.bases);
-                holder.desc.baseChain = holder.bases;
-            }
-            if constexpr (requires { Class<Clean>::members; }) {
-                std::apply(
-                        [&](const auto&... m) {
-                            (Detail::AppendClassMemberDesc<Clean>(holder.props, holder.methods, holder.ctors, m), ...);
-                        },
-                        Class<Clean>::members);
-            }
-            holder.desc.properties = holder.props;
-            holder.desc.methods    = holder.methods;
-            holder.desc.ctors      = holder.ctors;
-        });
-    }
+    ::CloverNT::Utils::Detail::InitializeOnce(initFlag, [] {
+        if constexpr (!std::is_void_v<Base>) {
+            holder.desc.base = ClassDescriptorOf<Base>();
+            Detail::CollectBaseChain<Clean, Base>(holder.bases);
+            holder.desc.baseChain = holder.bases;
+        }
+        if constexpr (requires { Class<Clean>::members; }) {
+            std::apply(
+                    [&](const auto&... m) {
+                        (Detail::AppendClassMemberDesc<Clean>(holder.props, holder.methods, holder.ctors, m), ...);
+                    },
+                    Class<Clean>::members);
+        }
+        holder.desc.properties = holder.props;
+        holder.desc.methods    = holder.methods;
+        holder.desc.ctors      = holder.ctors;
+    });
     return &holder.desc;
 }
 
@@ -1332,50 +1322,39 @@ template <ReflectedInterfaceType I>
         std::vector<InterfaceMemberRequirement> reqs;
     };
 
-    static Holder            holder{};
-    static std::once_flag    initFlag;
-    static thread_local bool initializing = false;
-    if (!initializing) {
-        std::call_once(initFlag, [] {
-            initializing = true;
-            struct ResetGuard {
-                bool& flag;
-                ~ResetGuard() {
-                    flag = false;
-                }
-            } guard{initializing};
-
-            if constexpr (requires {
-                              { Interface<Clean>::name } -> std::convertible_to<std::string_view>;
-                          }) {
-                holder.desc.name = Interface<Clean>::name;
-            } else {
-                holder.desc.name = shortTypeNameOf<Clean>.view();
-            }
-            holder.desc.typeId = typeIdOf<Clean>;
-            if constexpr (requires { Interface<Clean>::members; }) {
-                std::apply(
-                        [&](const auto&... m) {
-                            (
-                                    [&]<typename T0>([[maybe_unused]] const T0& d) {
-                                        using D = std::remove_cvref_t<T0>;
-                                        if constexpr (D::kind == MemberDescKind::Method ||
-                                                      D::kind == MemberDescKind::Overload) {
-                                            holder.reqs.push_back(
-                                                    {.name = D::name, .isMethod = true, .readonly = true});
-                                        } else if constexpr (D::kind == MemberDescKind::Field ||
-                                                             D::kind == MemberDescKind::Accessor) {
-                                            holder.reqs.push_back(
-                                                    {.name = D::name, .isMethod = false, .readonly = D::isReadonly});
-                                        }
-                                    }(m),
-                                    ...);
-                        },
-                        Interface<Clean>::members);
-            }
-            holder.desc.requirements = holder.reqs;
-        });
-    }
+    static Holder         holder{};
+    static std::once_flag initFlag;
+    ::CloverNT::Utils::Detail::InitializeOnce(initFlag, [] {
+        if constexpr (requires {
+                          { Interface<Clean>::name } -> std::convertible_to<std::string_view>;
+                      }) {
+            holder.desc.name = Interface<Clean>::name;
+        } else {
+            holder.desc.name = shortTypeNameOf<Clean>.view();
+        }
+        holder.desc.typeId = typeIdOf<Clean>;
+        if constexpr (requires { Interface<Clean>::members; }) {
+            std::apply(
+                    [&](const auto&... m) {
+                        (
+                                [&]<typename T0>([[maybe_unused]] const T0& d) {
+                                    using D = std::remove_cvref_t<T0>;
+                                    if constexpr (D::kind == MemberDescKind::Method ||
+                                                  D::kind == MemberDescKind::Overload) {
+                                        holder.reqs.push_back(
+                                                {.name = D::name, .isMethod = true, .readonly = true});
+                                    } else if constexpr (D::kind == MemberDescKind::Field ||
+                                                         D::kind == MemberDescKind::Accessor) {
+                                        holder.reqs.push_back(
+                                                {.name = D::name, .isMethod = false, .readonly = D::isReadonly});
+                                    }
+                                }(m),
+                                ...);
+                    },
+                    Interface<Clean>::members);
+        }
+        holder.desc.requirements = holder.reqs;
+    });
     return &holder.desc;
 }
 
@@ -2700,14 +2679,9 @@ template <class T>
                 .typeId = typeIdOf<C>,
         };
         static std::once_flag initFlag;
-        thread_local bool     initializing = false;
-        if (!initializing) {
-            std::call_once(initFlag, [] {
-                initializing = true;
-                s.classDesc  = ClassDescriptorOf<C>();
-                initializing = false;
-            });
-        }
+        ::CloverNT::Utils::Detail::InitializeOnce(initFlag, [] {
+            s.classDesc = ClassDescriptorOf<C>();
+        });
         return &s;
     } else if constexpr (ReflectedClassType<Clean>) {
         static TypeSchema s{
@@ -2716,14 +2690,9 @@ template <class T>
                 .typeId = typeIdOf<Clean>,
         };
         static std::once_flag initFlag;
-        thread_local bool     initializing = false;
-        if (!initializing) {
-            std::call_once(initFlag, [] {
-                initializing = true;
-                s.classDesc  = ClassDescriptorOf<Clean>();
-                initializing = false;
-            });
-        }
+        ::CloverNT::Utils::Detail::InitializeOnce(initFlag, [] {
+            s.classDesc = ClassDescriptorOf<Clean>();
+        });
         return &s;
     } else if constexpr (Detail::IsBorrowedClass<Clean>::value) {
         using C = Detail::IsBorrowedClass<Clean>::ClassType;
@@ -2733,14 +2702,9 @@ template <class T>
                 .typeId = typeIdOf<Clean>,
         };
         static std::once_flag initFlag;
-        thread_local bool     initializing = false;
-        if (!initializing) {
-            std::call_once(initFlag, [] {
-                initializing = true;
-                s.classDesc  = ClassDescriptorOf<C>();
-                initializing = false;
-            });
-        }
+        ::CloverNT::Utils::Detail::InitializeOnce(initFlag, [] {
+            s.classDesc = ClassDescriptorOf<C>();
+        });
         return &s;
     } else if constexpr (Detail::IsSchemaCallable<Clean>::value) {
         using Ret  = Detail::IsSchemaCallable<Clean>::ReturnType;
@@ -2802,35 +2766,24 @@ template <class T>
         };
         static AggHolder      holder{};
         static std::once_flag initFlag;
-        thread_local bool     initializing = false;
-        if (!initializing) {
-            std::call_once(initFlag, [] {
-                initializing = true;
-                struct ResetGuard {
-                    bool& flag;
-                    ~ResetGuard() {
-                        flag = false;
-                    }
-                } guard{initializing};
-
-                [&]<std::size_t... Is>(std::index_sequence<Is...>) {
-                    (
-                            [&] {
-                                using FT          = AggregateFieldType<Clean, Is>;
-                                holder.fields[Is] = FieldSchema{
-                                        .name        = aggregateFieldName<Clean, Is>,
-                                        .type        = SchemaOf<FT>(),
-                                        .readonly    = isAggregateFieldReadonly<Clean, Is>,
-                                        .optional    = Detail::IsOptional<FT>::value,
-                                        .transient   = isAggregateFieldTransient<Clean, Is>,
-                                        .description = aggregateFieldDescription<Clean, Is>,
-                                };
-                            }(),
-                            ...);
-                }(std::make_index_sequence<kArity>{});
-                holder.schema.fields = holder.fields;
-            });
-        }
+        ::CloverNT::Utils::Detail::InitializeOnce(initFlag, [] {
+            [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+                (
+                        [&] {
+                            using FT          = AggregateFieldType<Clean, Is>;
+                            holder.fields[Is] = FieldSchema{
+                                    .name        = aggregateFieldName<Clean, Is>,
+                                    .type        = SchemaOf<FT>(),
+                                    .readonly    = isAggregateFieldReadonly<Clean, Is>,
+                                    .optional    = Detail::IsOptional<FT>::value,
+                                    .transient   = isAggregateFieldTransient<Clean, Is>,
+                                    .description = aggregateFieldDescription<Clean, Is>,
+                            };
+                        }(),
+                        ...);
+            }(std::make_index_sequence<kArity>{});
+            holder.schema.fields = holder.fields;
+        });
         return &holder.schema;
     } else {
         static constexpr TypeSchema s{

@@ -15,6 +15,7 @@
 #include <utility>
 
 #include <CloverNT/API/Memory/Memory.hpp>
+#include <CloverNT/API/Utils/Reentry.hpp>
 
 namespace CloverNT::Memory::Hook {
 
@@ -403,7 +404,12 @@ namespace Detail {
             }
             mActiveStates[index].store(nullptr, std::memory_order_release);
             const auto entryAddr = reinterpret_cast<Address>(kTable[index]);
-            Memory::Detail::QuiesceHookTrampoline(entryAddr, dispatchSpan(index), mInFlight[index], tlsDepth()[index]);
+#if defined(CloverNT_SYSTEM_MACOS) && !defined(CloverNT_CORE_BUILD) && !defined(CloverNT_API_STATIC)
+            const auto depth = ::CloverNT::Utils::Detail::ReentryScope::depth(&mInFlight[index]);
+#else
+            const auto depth = tlsDepth()[index];
+#endif
+            Memory::Detail::QuiesceHookTrampoline(entryAddr, dispatchSpan(index), mInFlight[index], depth);
         }
 
         void release(const int index) noexcept {
@@ -418,10 +424,12 @@ namespace Detail {
     private:
         SlotPool() = default;
 
+#if !defined(CloverNT_SYSTEM_MACOS) || defined(CloverNT_CORE_BUILD) || defined(CloverNT_API_STATIC)
         [[nodiscard]] static auto tlsDepth() noexcept -> std::array<std::int32_t, MaxSlots>& {
             thread_local std::array<std::int32_t, MaxSlots> depth{};
             return depth;
         }
+#endif
 
         [[nodiscard]] static auto dispatchSpan(const int index) noexcept -> std::size_t {
             const auto               self    = reinterpret_cast<Address>(kTable[index]);
@@ -439,6 +447,15 @@ namespace Detail {
         static auto trampoline(Args... args) -> R {
             auto& pool = instance();
             pool.mInFlight[I].fetch_add(1, std::memory_order_acq_rel);
+#if defined(CloverNT_SYSTEM_MACOS) && !defined(CloverNT_CORE_BUILD) && !defined(CloverNT_API_STATIC)
+            struct InFlightGuard {
+                std::atomic<std::int32_t>& counter;
+                ~InFlightGuard() {
+                    counter.fetch_sub(1, std::memory_order_release);
+                }
+            } inFlightGuard{pool.mInFlight[I]};
+            ::CloverNT::Utils::Detail::ReentryScope depth(&pool.mInFlight[I]);
+#else
             ++tlsDepth()[I];
             struct InFlightGuard {
                 std::atomic<std::int32_t>* counter;
@@ -448,6 +465,7 @@ namespace Detail {
                     counter->fetch_sub(1, std::memory_order_release);
                 }
             } inFlightGuard{.counter = &pool.mInFlight[I], .localDepth = &tlsDepth()[I]};
+#endif
 
             State* const state = pool.mActiveStates[I].load(std::memory_order_acquire);
             if (state == nullptr) {
